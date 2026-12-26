@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Downloaded MediaPipe models (auto-downloaded on first run)
+models/*.task
+
+# Local videos & exported outputs
+*.mp4
+*.mov
+*.avi
+*.mkv
+output/
+tmp/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
