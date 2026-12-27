@@ -1,0 +1,18 @@
+{
+  "name": "Analizador Biomecánico de Saque de Tenis",
+  "short_name": "Saque Tenis",
+  "description": "Analiza tu saque de tenis desde el móvil con MediaPipe Pose sin subir el vídeo a ningún servidor.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
