@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Saque Tenis" />
+  <title>Analizador Biomecánico de Saque de Tenis</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="app-shell">
+    <header class="hero">
+      <img src="./icon.svg" alt="Icono Tenis" class="hero-icon" />
+      <div>
+        <h1>Analizador de Saque de Tenis</h1>
+        <p>Biomecánica en tu móvil con MediaPipe Pose Web (100% en local)</p>
+      </div>
+    </header>
+
+    <div class="pill-local">🔒 Procesamiento privado en tu dispositivo · Sin subir vídeos a servidores</div>
+
+    <section class="card">
+      <h2>Configuración y vídeo</h2>
+      <div class="grid-2">
+        <div>
+          <label class="field-label">Mano dominante</label>
+          <div class="segmented">
+            <button type="button" id="btn-right" class="active">Diestro</button>
+            <button type="button" id="btn-left">Zurdo</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="camera-angle">Ángulo de cámara</label>
+          <select id="camera-angle">
+            <option value="lateral_dominant" selected>Lateral (lado brazo ejecutor)</option>
+            <option value="rear">Trasero (detrás de línea de fondo)</option>
+            <option value="oblique">Oblicuo trasero (35°–45°)</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="advanced">
+        <summary>⚙️ Opciones avanzadas (modelo y tasa de muestreo)</summary>
+        <div class="adv-body grid-2">
+          <div>
+            <label class="field-label" for="model-variant">Modelo MediaPipe</label>
+            <select id="model-variant">
+              <option value="full" selected>Full (recomendado móvil)</option>
+              <option value="lite">Lite (más rápido en móviles antiguos)</option>
+              <option value="heavy">Heavy (máxima precisión, ~30 MB)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="sample-fps">Muestras por segundo</label>
+            <select id="sample-fps">
+              <option value="24">24 fps (más rápido)</option>
+              <option value="30" selected>30 fps (ideal slow-mo móvil)</option>
+              <option value="60">60 fps (vídeo normal rápido)</option>
+            </select>
+          </div>
+        </div>
+      </details>
+
+      <div id="upload-zone" class="upload-zone">
+        <input id="file-input" type="file" accept="video/mp4,video/quicktime,video/*" />
+        <div class="upload-title">📹 Elegir o grabar vídeo de tu saque</div>
+        <div class="upload-hint">Clip corto (2–5 s) en cámara lenta con el móvil fijo (.mp4 / .mov)</div>
+      </div>
+
+      <div id="progress-wrap" class="progress-wrap hidden">
+        <div class="progress-bar-bg">
+          <div id="progress-fill" class="progress-bar-fill"></div>
+        </div>
+        <div id="progress-text" class="progress-text">Preparando...</div>
+      </div>
+
+      <div id="error-box" class="alert alert-error hidden" style="margin-top: 12px;"></div>
+    </section>
+
+    <div id="results-wrap" class="hidden">
+      <section class="card">
+        <h2>1. Calidad de la grabación</h2>
+        <div id="quality-grid" class="grid-4"></div>
+        <div id="quality-warnings" style="margin-top: 10px;"></div>
+      </section>
+
+      <section class="card">
+        <h2>2. Vídeo con esqueleto en vivo</h2>
+        <p class="subtext">Reproduce a cámara lenta o salta directamente a Trofeo, Racket Drop e Impacto.</p>
+        <div class="player-stage">
+          <video id="player-video" playsinline controls muted></video>
+          <canvas id="player-canvas"></canvas>
+        </div>
+        <div class="player-controls">
+          <button type="button" class="btn btn-sm btn-secondary" data-speed="0.25">0.25x</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-speed="0.5">0.5x</button>
+          <button type="button" class="btn btn-sm" data-speed="1">1x</button>
+          <button type="button" id="jump-trophy" class="btn btn-sm btn-secondary">Ir a Trofeo</button>
+          <button type="button" id="jump-drop" class="btn btn-sm btn-secondary">Ir a Drop</button>
+          <button type="button" id="jump-impact" class="btn btn-sm btn-secondary">Ir a Impacto</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. Fases clave (ajuste fino ±frames)</h2>
+        <p class="subtext">MediaPipe no detecta la pelota: ajusta el deslizador si el contacto exacto cayó 1–2 fotogramas antes o después.</p>
+        <div class="grid-3">
+          <div class="keyframe-card">
+            <div class="keyframe-head"><span>Trofeo</span><span id="label-trophy"></span></div>
+            <canvas id="canvas-trophy"></canvas>
+            <input id="slider-trophy" type="range" min="0" max="10" value="0" />
+            <button type="button" id="dl-trophy" class="btn btn-sm btn-secondary">Guardar foto</button>
+          </div>
+          <div class="keyframe-card">
+            <div class="keyframe-head"><span>Racket Drop</span><span id="label-drop"></span></div>
+            <canvas id="canvas-drop"></canvas>
+            <input id="slider-drop" type="range" min="0" max="10" value="0" />
+            <button type="button" id="dl-drop" class="btn btn-sm btn-secondary">Guardar foto</button>
+          </div>
+          <div class="keyframe-card">
+            <div class="keyframe-head"><span>Impacto</span><span id="label-impact"></span></div>
+            <canvas id="canvas-impact"></canvas>
+            <input id="slider-impact" type="range" min="0" max="10" value="0" />
+            <button type="button" id="dl-impact" class="btn btn-sm btn-secondary">Guardar foto</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 id="diag-title">4. Diagnóstico biomecánico</h2>
+        <div id="diag-notes"></div>
+        <div id="metrics-grid" class="grid-2" style="margin-top: 8px;"></div>
+        <p id="timing-summary" class="subtext" style="margin-top: 12px; margin-bottom: 0;"></p>
+      </section>
+
+      <section id="drills-section" class="card">
+        <h2>5. Ejercicios correctivos recomendados</h2>
+        <div id="drills-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>6. Gráfica de cadena cinética</h2>
+        <canvas id="chart-canvas" class="chart-canvas"></canvas>
+      </section>
+
+      <section class="card">
+        <h2>7. Exportar informe y análisis IA (Fase 2)</h2>
+        <div class="actions-row">
+          <button type="button" id="btn-download-json" class="btn btn-sm">Descargar JSON</button>
+          <button type="button" id="btn-copy-prompt" class="btn btn-sm btn-secondary">Copiar prompt IA</button>
+        </div>
+        <details class="advanced" style="margin-top: 10px;">
+          <summary>Ver prompt listo para Gemini (adjuntando las 3 fotos guardadas)</summary>
+          <pre id="prompt-box" class="prompt-box"></pre>
+        </details>
+      </section>
+    </div>
+
+    <footer>
+      Código abierto en <a href="https://github.com/darii91/tennis-serve-analyzer" target="_blank" rel="noopener">GitHub (darii91/tennis-serve-analyzer)</a> · Añádela a tu pantalla de inicio en Safari / Chrome para usarla como app.
+    </footer>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
