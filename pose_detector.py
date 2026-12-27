@@ -5,7 +5,7 @@ from __future__ import annotations
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import cv2
 import mediapipe as mp
@@ -79,7 +79,7 @@ class PoseFrame:
 
 
 def ensure_pose_model(
-    variant: str = "heavy", models_dir: str | Path = "models"
+    variant: str = "full", models_dir: str | Path = "models"
 ) -> Path:
     """Download the requested MediaPipe PoseLandmarker .task model if missing."""
     if variant not in MODEL_URLS:
@@ -99,11 +99,11 @@ def ensure_pose_model(
 
 
 class ServePoseDetector:
-    """Runs MediaPipe PoseLandmarker in VIDEO mode across a sequence of RGB frames."""
+    """Runs MediaPipe PoseLandmarker in VIDEO mode across a stream of RGB frames."""
 
     def __init__(
         self,
-        model_variant: str = "heavy",
+        model_variant: str = "full",
         models_dir: str | Path = "models",
         min_detection_confidence: float = 0.5,
         min_tracking_confidence: float = 0.5,
@@ -112,13 +112,18 @@ class ServePoseDetector:
         self.min_detection_confidence = min_detection_confidence
         self.min_tracking_confidence = min_tracking_confidence
 
-    def process_frames(
+    def process_frame_stream(
         self,
-        frames_rgb: List[np.ndarray],
+        frame_stream: Iterable[Tuple[int, np.ndarray]],
         fps: float,
+        estimated_total: int = 0,
+        on_frame: Optional[Callable[[int, np.ndarray], None]] = None,
         progress_cb: Optional[Callable[[float], None]] = None,
-    ) -> List[PoseFrame]:
-        """Extract 2D pixel and 3D world pose landmarks for every frame."""
+    ) -> Tuple[List[PoseFrame], int, int]:
+        """Extract 2D pixel and 3D world pose landmarks in a single low-RAM pass.
+
+        Returns (pose_frames, width, height).
+        """
         base_options = mp.tasks.BaseOptions(model_asset_path=str(self.model_path))
         options = mp.tasks.vision.PoseLandmarkerOptions(
             base_options=base_options,
@@ -130,12 +135,17 @@ class ServePoseDetector:
         )
 
         results: List[PoseFrame] = []
-        total = len(frames_rgb)
         last_ts = -1
+        out_w, out_h = 0, 0
 
         with mp.tasks.vision.PoseLandmarker.create_from_options(options) as landmarker:
-            for idx, frame in enumerate(frames_rgb):
+            for idx, frame in frame_stream:
                 h, w = frame.shape[:2]
+                out_w, out_h = w, h
+
+                if on_frame is not None:
+                    on_frame(idx, frame)
+
                 ts_ms = int(round((idx * 1000.0) / fps))
                 if ts_ms <= last_ts:
                     ts_ms = last_ts + 1
@@ -192,10 +202,12 @@ class ServePoseDetector:
                         )
                     )
 
-                if progress_cb and (idx % 5 == 0 or idx == total - 1):
-                    progress_cb((idx + 1) / float(max(total, 1)))
+                if progress_cb and estimated_total > 0 and idx % 5 == 0:
+                    progress_cb(min(1.0, (idx + 1) / float(estimated_total)))
 
-        return results
+        if progress_cb:
+            progress_cb(1.0)
+        return results, out_w, out_h
 
 
 def draw_pose_overlay(
