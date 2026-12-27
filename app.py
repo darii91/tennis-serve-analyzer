@@ -1,4 +1,4 @@
-"""Streamlit UI for the Tennis Serve Biomechanics Analyzer."""
+"""Mobile-friendly Streamlit UI for the Tennis Serve Biomechanics Analyzer."""
 
 from __future__ import annotations
 
@@ -24,13 +24,23 @@ from biomechanics import (
 from feedback_engine import build_vlm_prompt, evaluate_serve
 from pose_detector import LM, ServePoseDetector, draw_pose_overlay
 from signal_processing import clean_and_smooth_poses
-from video_io import evaluate_video_quality, export_video_h264, load_video_frames
+from video_io import (
+    VideoMetadata,
+    estimate_camera_stability_from_thumbnails,
+    evaluate_video_quality,
+    export_annotated_video_streaming,
+    iter_video_frames,
+    make_stability_thumbnail,
+    probe_video_info,
+    read_frame_at,
+)
 
 
 st.set_page_config(
-    page_title="Analizador Biomecánico de Saque de Tenis",
+    page_title="Analizador de Saque de Tenis",
     page_icon="🎾",
     layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
 CAMERA_LABELS = {
@@ -53,10 +63,10 @@ def build_kinetic_chain_chart(ts: ServeTimeSeries, phases: ServePhases) -> go.Fi
         rows=2,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.10,
+        vertical_spacing=0.12,
         subplot_titles=(
-            "Ángulos articulares (grados internos: 180° = estirado)",
-            "Altura relativa de muñeca y empuje de cadera (normalizado a estatura)",
+            "Ángulos articulares (180° = extremidad estirada)",
+            "Altura relativa de muñeca y empuje de cadera",
         ),
     )
 
@@ -74,7 +84,7 @@ def build_kinetic_chain_chart(ts: ServeTimeSeries, phases: ServePhases) -> go.Fi
         go.Scatter(
             x=ts.time_s,
             y=ts.elbow_2d_deg,
-            name="Codo ejecutor (2D)",
+            name="Codo ejecutor",
             line=dict(color="#ea580c", width=2.5),
         ),
         row=1,
@@ -105,7 +115,7 @@ def build_kinetic_chain_chart(ts: ServeTimeSeries, phases: ServePhases) -> go.Fi
         go.Scatter(
             x=ts.time_s,
             y=ts.hip_elevation_norm * 5.0,
-            name="Elevación cadera (×5 para escala)",
+            name="Elevación cadera (×5)",
             line=dict(color="#0891b2", width=2, dash="dash"),
         ),
         row=2,
@@ -129,11 +139,11 @@ def build_kinetic_chain_chart(ts: ServeTimeSeries, phases: ServePhases) -> go.Fi
         )
 
     fig.update_yaxes(title_text="Grados (°)", row=1, col=1)
-    fig.update_yaxes(title_text="Unidades relativas", row=2, col=1)
+    fig.update_yaxes(title_text="Unidades rel.", row=2, col=1)
     fig.update_xaxes(title_text="Tiempo (s)", row=2, col=1)
     fig.update_layout(
-        height=540,
-        margin=dict(l=20, r=20, t=40, b=20),
+        height=500,
+        margin=dict(l=16, r=16, t=44, b=20),
         legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="left", x=0),
         hovermode="x unified",
     )
@@ -141,24 +151,24 @@ def build_kinetic_chain_chart(ts: ServeTimeSeries, phases: ServePhases) -> go.Fi
 
 
 def render_annotated_video(
-    frames_rgb: List[np.ndarray],
+    video_path: Path,
     landmarks_px: np.ndarray,
     visibility: np.ndarray,
     ts: ServeTimeSeries,
     phases: ServePhases,
-    fps: float,
+    metadata: VideoMetadata,
     handedness: str,
+    rotation_deg: int,
+    max_dim: Optional[int],
     progress_cb=None,
 ) -> Path:
-    """Render annotated frames with skeleton, wrist trail, and live HUD into an H.264 MP4."""
+    """Stream frames from disk and render skeleton, wrist trail, and live HUD into H.264 MP4."""
     dom_wrist_idx = LM["right_wrist"] if handedness == "right" else LM["left_wrist"]
-    annotated: List[np.ndarray] = []
     trail: List[Tuple[int, int]] = []
-    max_trail = max(12, int(round(fps * 0.25)))
-    total = len(frames_rgb)
+    max_trail = max(12, int(round(metadata.fps * 0.25)))
 
-    for i, frame in enumerate(frames_rgb):
-        if visibility[i, dom_wrist_idx] >= 0.45 and not np.isnan(
+    def _render_one(i: int, frame: np.ndarray) -> np.ndarray:
+        if i < len(visibility) and visibility[i, dom_wrist_idx] >= 0.45 and not np.isnan(
             landmarks_px[i, dom_wrist_idx]
         ).any():
             pt = (
@@ -179,20 +189,20 @@ def render_annotated_video(
 
         hud: Dict[str, Optional[float]] = {
             "knee_angle": None
-            if np.isnan(ts.min_knee_deg[i])
+            if i >= len(ts.min_knee_deg) or np.isnan(ts.min_knee_deg[i])
             else float(ts.min_knee_deg[i]),
             "elbow_angle": None
-            if np.isnan(ts.elbow_2d_deg[i])
+            if i >= len(ts.elbow_2d_deg) or np.isnan(ts.elbow_2d_deg[i])
             else float(ts.elbow_2d_deg[i]),
             "shoulder_tilt": None
-            if np.isnan(ts.shoulder_tilt_deg[i])
+            if i >= len(ts.shoulder_tilt_deg) or np.isnan(ts.shoulder_tilt_deg[i])
             else float(ts.shoulder_tilt_deg[i]),
             "arm_trunk_angle": None
-            if np.isnan(ts.arm_trunk_2d_deg[i])
+            if i >= len(ts.arm_trunk_2d_deg) or np.isnan(ts.arm_trunk_2d_deg[i])
             else float(ts.arm_trunk_2d_deg[i]),
         }
 
-        out_frame = draw_pose_overlay(
+        return draw_pose_overlay(
             frame_rgb=frame,
             landmarks_px=landmarks_px[i],
             visibility=visibility[i],
@@ -201,79 +211,82 @@ def render_annotated_video(
             phase_label=phase_label,
             dominant_side=handedness,
         )
-        annotated.append(out_frame)
-        if progress_cb and (i % 10 == 0 or i == total - 1):
-            progress_cb((i + 1) / float(max(total, 1)))
 
     tmp_dir = Path(tempfile.gettempdir()) / "tennis_serve_analyzer"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    out_path = tmp_dir / "annotated_serve.mp4"
-    return export_video_h264(annotated, out_path, fps=fps)
+    out_path = tmp_dir / f"annotated_{video_path.stem}.mp4"
+    return export_annotated_video_streaming(
+        video_path=video_path,
+        output_path=out_path,
+        fps=metadata.fps,
+        total_frames=metadata.frame_count,
+        rotation_deg=rotation_deg,
+        max_dim=max_dim,
+        render_frame_fn=_render_one,
+        progress_cb=progress_cb,
+    )
 
 
 def main() -> None:
-    st.title("🎾 Analizador Biomecánico de Saque de Tenis")
+    st.title("🎾 Analizador de Saque de Tenis")
     st.caption(
-        "Análisis local con MediaPipe Pose Landmarker (heavy), suavizado Savitzky-Golay "
-        "y diagnóstico adaptado al ángulo de grabación."
+        "MediaPipe Pose Landmarker + suavizado Savitzky-Golay + diagnóstico por ángulo de cámara."
     )
 
-    with st.sidebar:
-        st.header("Configuración del análisis")
+    # Essential controls right on the main screen for easy smartphone access
+    cfg_c1, cfg_c2 = st.columns(2)
+    with cfg_c1:
         handedness_ui = st.radio(
             "Mano dominante",
             options=["Diestro", "Zurdo"],
             horizontal=True,
         )
         handedness = "right" if handedness_ui == "Diestro" else "left"
-
+    with cfg_c2:
         camera_angle = st.selectbox(
             "Ángulo de cámara",
             options=list(CAMERA_LABELS.keys()),
             format_func=lambda k: CAMERA_LABELS[k],
             help=(
-                "Las métricas fiables cambian según el ángulo. "
-                "Lateral lado dominante mide mejor rodillas/salto; Trasero mide mejor codo y tronco."
+                "Lateral lado dominante mide mejor rodillas/salto; "
+                "Trasero mide mejor codo y alineación brazo-tronco."
             ),
         )
 
-        model_variant = st.selectbox(
-            "Precisión del modelo MediaPipe",
-            options=["heavy", "full"],
-            index=0,
-            help="'heavy' ofrece máxima precisión para análisis deportivo offline (~30 MB en primer uso).",
-        )
-
-        max_dim_label = st.selectbox(
-            "Resolución máxima de procesamiento",
-            options=["1080p (recomendado)", "720p (más rápido)", "Original"],
-            index=0,
-        )
-        max_dim = 1080 if "1080" in max_dim_label else (720 if "720" in max_dim_label else None)
-
-        rotation_deg = st.selectbox(
-            "Corrección manual de rotación",
-            options=[0, 90, 180, 270],
-            format_func=lambda d: "Automática (0°)" if d == 0 else f"Rotar {d}°",
-        )
-
-        st.divider()
-        st.markdown(
-            "**Consejos rápidos de grabación:**\n"
-            "- 60–120 fps, luz exterior\n"
-            "- Trípode o móvil fijo\n"
-            "- Clip corto (2–5 s) de 1 saque"
-        )
+    with st.expander("⚙️ Opciones avanzadas (modelo, resolución y rotación)", expanded=False):
+        adv1, adv2, adv3 = st.columns(3)
+        with adv1:
+            model_variant = st.selectbox(
+                "Modelo MediaPipe",
+                options=["full", "heavy"],
+                index=0,
+                help="'full' es rápido y ideal para móvil/nube; 'heavy' da máxima precisión offline.",
+            )
+        with adv2:
+            max_dim_label = st.selectbox(
+                "Resolución de análisis",
+                options=["720p (rápido / móvil)", "1080p (alta)", "Original"],
+                index=0,
+            )
+            max_dim = (
+                720 if "720" in max_dim_label else (1080 if "1080" in max_dim_label else None)
+            )
+        with adv3:
+            rotation_deg = st.selectbox(
+                "Rotación manual",
+                options=[0, 90, 180, 270],
+                format_func=lambda d: "Automática (0°)" if d == 0 else f"Rotar {d}°",
+            )
 
     uploaded = st.file_uploader(
-        "Sube tu vídeo de saque (.mp4, .mov, .avi, .mkv)",
+        "Sube o graba tu vídeo de saque (.mp4, .mov, .avi, .mkv)",
         type=["mp4", "mov", "avi", "mkv"],
     )
 
     if uploaded is None:
         st.info(
-            "Sube un vídeo corto de tu saque para iniciar el análisis. "
-            "Todo se procesa en local en tu ordenador."
+            "Graba un clip corto (2–5 s) de un saque a 60–120 fps con el móvil fijo "
+            "y súbelo desde tu galería para empezar."
         )
         return
 
@@ -287,37 +300,70 @@ def main() -> None:
     )
 
     if st.session_state.get("analysis_sig") != file_sig:
+        # Remove previous temp file if present
+        old_path = st.session_state.get("video_path")
+        if old_path and Path(old_path).exists():
+            Path(old_path).unlink(missing_ok=True)
+
         with tempfile.NamedTemporaryFile(
             delete=False, suffix=Path(uploaded.name).suffix
         ) as tmp_in:
             tmp_in.write(uploaded.getbuffer())
             tmp_video_path = Path(tmp_in.name)
 
-        progress = st.progress(0.0, text="Cargando vídeo...")
+        progress = st.progress(0.0, text="Inspeccionando vídeo...")
         try:
-            frames_rgb, metadata = load_video_frames(
+            fps, reported_frames, orig_w, orig_h = probe_video_info(tmp_video_path)
+            max_frames = 900
+            est_total = (
+                min(reported_frames, max_frames) if reported_frames > 0 else 240
+            )
+            sample_step = max(1, est_total // 25)
+            stability_thumbs: List[np.ndarray] = []
+
+            def _collect_thumb(idx: int, frame: np.ndarray) -> None:
+                if idx % sample_step == 0 and len(stability_thumbs) < 28:
+                    stability_thumbs.append(make_stability_thumbnail(frame))
+
+            progress.progress(
+                0.08,
+                text=f"Analizando postura con MediaPipe ({model_variant})...",
+            )
+            detector = ServePoseDetector(model_variant=model_variant)
+            frame_stream = iter_video_frames(
                 tmp_video_path,
                 rotation_deg=rotation_deg,
                 max_dim=max_dim,
-                progress_cb=lambda p: progress.progress(p * 0.25, text="Cargando fotogramas..."),
+                max_frames=max_frames,
             )
-            quality = evaluate_video_quality(frames_rgb, metadata)
-
-            progress.progress(
-                0.28,
-                text=f"Ejecutando MediaPipe Pose ({model_variant}) sobre {metadata.frame_count} fotogramas...",
-            )
-            detector = ServePoseDetector(model_variant=model_variant)
-            pose_frames = detector.process_frames(
-                frames_rgb,
-                fps=metadata.fps,
+            pose_frames, proc_w, proc_h = detector.process_frame_stream(
+                frame_stream,
+                fps=fps,
+                estimated_total=est_total,
+                on_frame=_collect_thumb,
                 progress_cb=lambda p: progress.progress(
-                    0.28 + p * 0.62,
+                    0.08 + p * 0.80,
                     text=f"Detectando postura... {int(p * 100)}%",
                 ),
             )
 
-            progress.progress(0.92, text="Suavizando señal y calculando biomecánica...")
+            if not pose_frames:
+                raise ValueError("El vídeo no contiene fotogramas legibles.")
+
+            frame_count = len(pose_frames)
+            metadata = VideoMetadata(
+                width=proc_w,
+                height=proc_h,
+                fps=fps,
+                frame_count=frame_count,
+                duration_s=frame_count / fps,
+                original_width=orig_w or proc_w,
+                original_height=orig_h or proc_h,
+            )
+
+            progress.progress(0.90, text="Suavizando señal y calculando biomecánica...")
+            stability_score = estimate_camera_stability_from_thumbnails(stability_thumbs)
+            quality = evaluate_video_quality(metadata, stability_score)
             landmarks_px, landmarks_world, visibility = clean_and_smooth_poses(
                 pose_frames, fps=metadata.fps
             )
@@ -328,34 +374,46 @@ def main() -> None:
             progress.progress(1.0, text="Análisis completado.")
         finally:
             progress.empty()
-            tmp_video_path.unlink(missing_ok=True)
 
         st.session_state["analysis_sig"] = file_sig
-        st.session_state["frames_rgb"] = frames_rgb
+        st.session_state["video_path"] = str(tmp_video_path)
         st.session_state["metadata"] = metadata
         st.session_state["quality"] = quality
         st.session_state["landmarks_px"] = landmarks_px
         st.session_state["visibility"] = visibility
         st.session_state["ts"] = ts
         st.session_state["auto_phases"] = auto_phases
+        st.session_state["frame_cache"] = {}
         st.session_state["rendered_video_key"] = None
         st.session_state["rendered_video_bytes"] = None
 
-    frames_rgb = st.session_state["frames_rgb"]
-    metadata = st.session_state["metadata"]
+    video_path = Path(st.session_state["video_path"])
+    metadata: VideoMetadata = st.session_state["metadata"]
     quality = st.session_state["quality"]
     landmarks_px = st.session_state["landmarks_px"]
     visibility = st.session_state["visibility"]
     ts = st.session_state["ts"]
     auto_phases: ServePhases = st.session_state["auto_phases"]
+    frame_cache: Dict[int, np.ndarray] = st.session_state["frame_cache"]
+
+    def _get_cached_frame(idx: int) -> Optional[np.ndarray]:
+        if idx not in frame_cache:
+            if len(frame_cache) > 18:
+                frame_cache.clear()
+            frame = read_frame_at(
+                video_path, idx, rotation_deg=rotation_deg, max_dim=max_dim
+            )
+            if frame is not None:
+                frame_cache[idx] = frame
+        return frame_cache.get(idx)
 
     # 1. Recording Quality Panel
-    st.subheader("1. Calidad y fiabilidad de la grabación")
+    st.subheader("1. Calidad de la grabación")
     q1, q2, q3, q4 = st.columns(4)
     q1.metric("FPS", f"{metadata.fps:.0f}", quality.fps_status.upper())
     q2.metric("Resolución", f"{metadata.width}×{metadata.height}", quality.resolution_status.upper())
     q3.metric(
-        "Estabilidad cámara",
+        "Estabilidad",
         f"{quality.camera_stability_score * 100:.0f}%",
         quality.camera_stability_status.upper(),
     )
@@ -365,17 +423,16 @@ def main() -> None:
         st.warning(warn)
 
     # 2. Keyframe confirmation & fine-tuning
-    st.subheader("2. Fases clave detectadas (ajuste fino opcional)")
+    st.subheader("2. Fases clave (ajuste fino opcional)")
     st.caption(
-        "MediaPipe no detecta la pelota ni la raqueta: puedes afinar ±frames con los controles "
-        "si el contacto exacto cayó 1–3 fotogramas antes o después."
+        "Si el impacto exacto cayó 1–3 fotogramas antes o después, ajusta el deslizador."
     )
 
     max_f = metadata.frame_count - 1
     c_t, c_d, c_i = st.columns(3)
     with c_t:
         trophy_idx = st.slider(
-            "Fotograma de Trofeo",
+            "Trofeo",
             min_value=0,
             max_value=max_f,
             value=min(auto_phases.trophy_idx, max_f),
@@ -383,7 +440,7 @@ def main() -> None:
         )
     with c_d:
         racket_drop_idx = st.slider(
-            "Fotograma de Racket Drop",
+            "Racket Drop",
             min_value=0,
             max_value=max_f,
             value=min(auto_phases.racket_drop_idx, max_f),
@@ -391,7 +448,7 @@ def main() -> None:
         )
     with c_i:
         impact_idx = st.slider(
-            "Fotograma de Impacto",
+            "Impacto",
             min_value=0,
             max_value=max_f,
             value=min(auto_phases.impact_idx, max_f),
@@ -402,7 +459,6 @@ def main() -> None:
     summary = summarize_metrics(ts, phases, visibility, handedness=handedness)
     report = evaluate_serve(summary, camera_angle=camera_angle)
 
-    # Show 3 annotated keyframe previews
     p_cols = st.columns(3)
     keyframe_specs = [
         (phases.trophy_idx, "TROFEO", f"Trofeo (frame {phases.trophy_idx}, {ts.time_s[phases.trophy_idx]:.2f}s)"),
@@ -414,6 +470,9 @@ def main() -> None:
         (phases.impact_idx, "IMPACTO", f"Impacto (frame {phases.impact_idx}, {ts.time_s[phases.impact_idx]:.2f}s)"),
     ]
     for col, (f_idx, badge, caption) in zip(p_cols, keyframe_specs):
+        raw_img = _get_cached_frame(f_idx)
+        if raw_img is None:
+            continue
         hud = {
             "knee_angle": None if np.isnan(ts.min_knee_deg[f_idx]) else float(ts.min_knee_deg[f_idx]),
             "elbow_angle": None if np.isnan(ts.elbow_2d_deg[f_idx]) else float(ts.elbow_2d_deg[f_idx]),
@@ -422,7 +481,7 @@ def main() -> None:
             else float(ts.shoulder_tilt_deg[f_idx]),
         }
         img = draw_pose_overlay(
-            frames_rgb[f_idx],
+            raw_img,
             landmarks_px[f_idx],
             visibility[f_idx],
             hud,
@@ -432,7 +491,7 @@ def main() -> None:
         col.image(img, caption=caption, use_container_width=True)
 
     # 3. Diagnostic Scorecard & Drills
-    st.subheader(f"3. Diagnóstico biomecánico — {CAMERA_LABELS[camera_angle]}")
+    st.subheader(f"3. Diagnóstico — {CAMERA_LABELS[camera_angle]}")
     for note in report.general_notes:
         st.info(note)
 
@@ -456,7 +515,7 @@ def main() -> None:
                 st.caption(f"**Dosis sugerida:** {drill.dosage}")
 
     # 4. Kinetic Chain Chart
-    st.subheader("5. Gráfica temporal de la cadena cinética")
+    st.subheader("5. Gráfica de cadena cinética")
     fig = build_kinetic_chain_chart(ts, phases)
     st.plotly_chart(fig, use_container_width=True)
 
@@ -466,18 +525,21 @@ def main() -> None:
     if st.button("Generar / actualizar vídeo anotado", type="primary"):
         pbar = st.progress(0.0, text="Renderizando vídeo anotado...")
         out_path = render_annotated_video(
-            frames_rgb=frames_rgb,
+            video_path=video_path,
             landmarks_px=landmarks_px,
             visibility=visibility,
             ts=ts,
             phases=phases,
-            fps=metadata.fps,
+            metadata=metadata,
             handedness=handedness,
+            rotation_deg=rotation_deg,
+            max_dim=max_dim,
             progress_cb=lambda p: pbar.progress(p, text=f"Renderizando... {int(p * 100)}%"),
         )
         pbar.empty()
         st.session_state["rendered_video_key"] = render_key
         st.session_state["rendered_video_bytes"] = out_path.read_bytes()
+        out_path.unlink(missing_ok=True)
 
     if st.session_state.get("rendered_video_bytes"):
         if st.session_state.get("rendered_video_key") != render_key:
@@ -491,7 +553,7 @@ def main() -> None:
         )
 
     # 6. Export JSON & Phase-2 VLM prompt
-    with st.expander("Exportar datos de sesión (JSON) y prompt para revisión visual IA (Fase 2)"):
+    with st.expander("Exportar informe JSON y prompt IA (Fase 2)"):
         export_payload = {
             "video": uploaded.name,
             "handedness": handedness,
