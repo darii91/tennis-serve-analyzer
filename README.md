@@ -1,26 +1,44 @@
 # Tennis Serve Biomechanics Analyzer
 
-Aplicación local en Python + Streamlit para analizar la biomecánica de un saque de tenis a partir de vídeos cortos grabados con móvil, utilizando **MediaPipe Pose Landmarker (`heavy`)**, suavizado temporal **Savitzky-Golay**, gráficos de cadena cinética con **Plotly** y recomendaciones de ejercicios adaptadas al ángulo de cámara.
+Aplicación en Python + Streamlit (lista para **ordenador y móvil** vía Streamlit Community Cloud) para analizar la biomecánica de un saque de tenis a partir de vídeos cortos grabados con móvil, utilizando **MediaPipe Pose Landmarker**, suavizado temporal **Savitzky-Golay**, gráficos de cadena cinética con **Plotly** y recomendaciones de ejercicios adaptadas al ángulo de cámara.
+
+---
+
+## Usar en el móvil (gratis desde este repositorio de GitHub)
+
+GitHub Pages solo sirve páginas estáticas (no ejecuta Python), así que la forma más directa y gratuita de tener esta app en tu móvil desde cualquier pista es conectarla a **Streamlit Community Cloud**:
+
+1. Entra en [share.streamlit.io](https://share.streamlit.io) e inicia sesión con tu cuenta de **GitHub**.
+2. Pulsa **"Create app"** → **"Deploy a public app from GitHub"**.
+3. Selecciona:
+   - **Repository:** `darii91/tennis-serve-analyzer`
+   - **Branch:** `main`
+   - **Main file path:** `app.py`
+4. Pulsa **Deploy**. En ~2 minutos tendrás tu enlace HTTPS permanente (`https://....streamlit.app`).
+5. **Añadir como app a tu pantalla de inicio:**
+   - **iPhone (Safari):** botón Compartir → *"Añadir a pantalla de inicio"*.
+   - **Android (Chrome):** menú `⋮` → *"Añadir a pantalla de inicio"* / *"Instalar aplicación"*.
+
+> La app procesa los vídeos en *streaming* fotograma a fotograma (bajo consumo de memoria) y está configurada con `packages.txt` y `.streamlit/config.toml` para funcionar directamente en la nube sin errores de OpenCV ni límites de subida bajos.
 
 ---
 
 ## Características principales
 
-- **Detección moderna de postura:** Usa `mediapipe.tasks.vision.PoseLandmarker` en modo `VIDEO` (modelo `heavy` o `full`, descargado automáticamente en el primer uso).
+- **Detección moderna de postura:** Usa `mediapipe.tasks.vision.PoseLandmarker` en modo `VIDEO` (modelo `full` rápido para móvil/nube o `heavy` de máxima precisión, descargado automáticamente).
+- **Bajo consumo de memoria:** Procesa el vídeo en *streaming* sin cargar todos los fotogramas descomprimidos en RAM.
 - **Corrección geométrica y de señal:**
   - Calcula ángulos 2D en **coordenadas reales de píxel** (evitando la distorsión por relación de aspecto 16:9 / 9:16) y ángulos 3D con `pose_world_landmarks`.
   - Filtra landmarks de baja visibilidad (`visibility < 0.5`), interpola huecos breves y suaviza con filtro **Savitzky-Golay** adaptado a los FPS reales del vídeo.
 - **Chequeo automático de calidad de grabación:** Evalúa FPS, resolución, estabilidad de la cámara (detección de movimiento a pulso) y visibilidad de las articulaciones en las fases clave.
 - **Detección de fases anclada al impacto + ajuste manual fino:**
-  - Detecta automáticamente **Impacto**, **Posición de Trofeo** (búsqueda acotada hacia atrás desde el impacto) y **Racket Drop** (aproximación por muñeca/codo).
-  - Permite ajustar cada fase con sliders `±frames` viendo la imagen en tiempo real para obtener precisión exacta incluso sin detectar la pelota.
+  - Detecta automáticamente **Impacto**, **Posición de Trofeo** y **Racket Drop** con sliders `±frames` para afinar viendo la imagen.
 - **Diagnóstico consciente del ángulo de cámara:** Ajusta la fiabilidad y las recomendaciones según grabes desde vista **Lateral (lado dominante)**, **Trasera** u **Oblicua (35°–45°)**.
-- **Vídeo anotado compatible con navegador (H.264):** Exporta el vídeo con esqueleto, estela de muñeca y métricas en vivo usando `libx264` (`yuv420p`) para reproducción directa en Streamlit.
-- **Gráficas de cadena cinética:** Curvas sincronizadas de flexión de rodillas, extensión de codo y elevación de muñeca marcando las 3 fases clave.
+- **Vídeo anotado compatible con navegador y móvil (H.264):** Exporta en `libx264` (`yuv420p`) para reproducción directa en iOS/Android/escritorio.
 
 ---
 
-## Guía rápida de grabación (clave para buenos resultados)
+## Guía rápida de grabación
 
 | Parámetro | Recomendación | Motivo |
 | :--- | :--- | :--- |
@@ -31,67 +49,30 @@ Aplicación local en Python + Streamlit para analizar la biomecánica de un saqu
 | **Resolución y encuadre** | **1080p**, cuerpo ocupando **50%–70%** de la altura | 4K no mejora la precisión de MediaPipe y ralentiza el proceso. Deja margen arriba para el salto. |
 | **Soporte** | **Trípode o móvil fijo** | Si la cámara se mueve a pulso, se falsean las alturas de salto e impacto. |
 
-> **Nota sobre límites físicos:** MediaPipe Pose detecta 33 articulaciones corporales, pero **no detecta la raqueta ni la pelota**. Por ello la app combina detección automática con ajuste fino visual de fotogramas y deja preparado un exportador JSON para añadir una capa multimodal (VLM) en Fase 2.
-
 ---
 
 ## Estructura del proyecto
 
 ```text
 tennis-serve-analyzer/
-├── app.py                  # Interfaz Streamlit: carga, ajuste fino, vídeo anotado, Plotly y diagnóstico
-├── video_io.py             # Lectura de vídeo, rotación, chequeo de calidad/estabilidad y exportación H.264
-├── pose_detector.py        # Wrapper MediaPipe PoseLandmarker (descarga automática de modelo + overlay)
-├── signal_processing.py    # Limpieza por visibilidad, interpolación y suavizado Savitzky-Golay
-├── biomechanics.py         # Cálculo de ángulos 2D/3D, normalización y detección de fases clave
-├── feedback_engine.py      # Diagnóstico filtrado por vista de cámara, ejercicios y prompt Fase 2
-├── requirements.txt        # Dependencias Python
+├── app.py                     # Interfaz Streamlit optimizada para móvil y escritorio
+├── video_io.py                # Streaming de vídeo, chequeo de calidad/estabilidad y exportación H.264
+├── pose_detector.py           # Wrapper MediaPipe PoseLandmarker + overlay
+├── signal_processing.py       # Limpieza por visibilidad, interpolación y suavizado Savitzky-Golay
+├── biomechanics.py            # Cálculo de ángulos 2D/3D, normalización y detección de fases clave
+├── feedback_engine.py         # Diagnóstico filtrado por vista de cámara, ejercicios y prompt Fase 2
+├── packages.txt               # Dependencias de sistema Linux para Streamlit Community Cloud
+├── .streamlit/config.toml     # Configuración de servidor, límite 200 MB y tema
+├── requirements.txt           # Dependencias Python (opencv-python-headless)
 └── README.md
 ```
 
 ---
 
-## Instalación y ejecución local
+## Ejecución local
 
-1. **Instalar Python 3.10 o superior** (puedes descargarlo desde [python.org](https://www.python.org/downloads/) marcando *"Add python.exe to PATH"*).
-2. **Clonar o abrir la carpeta del proyecto** y crear un entorno virtual:
-
-```bash
-python -m venv .venv
-```
-
-En **Windows (PowerShell)**:
 ```powershell
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\streamlit.exe run app.py
 ```
-
-En **macOS / Linux**:
-```bash
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-3. **Lanzar la aplicación:**
-
-```bash
-streamlit run app.py
-```
-
-En el primer análisis se descargará automáticamente el modelo `pose_landmarker_heavy.task` (~30 MB) dentro de la carpeta `models/`.
-
----
-
-## Convención de métricas biomecánicas
-
-- **Ángulos articulares internos (`0°–180°`):** `180°` equivale a una extremidad completamente estirada (rodilla o codo extendido).
-- **Inclinación de hombros en Trofeo:** Ángulo de la línea entre ambos hombros respecto a la horizontal; positivo cuando el hombro del lanzamiento está más alto que el hombro ejecutor.
-- **Salto / empuje vertical y avance:** Normalizados respecto a la estatura aparente del jugador en píxeles (en reposo), para que las métricas sean comparables aunque cambie ligeramente la distancia a la cámara.
-
----
-
-## Hoja de ruta (Fase 2)
-
-- [ ] Integración opcional con **Gemini API** (multimodal) enviando únicamente los 3 keyframes + métricas JSON para analizar agarre (*grip*), orientación de la raqueta y colocación del lanzamiento (*toss*).
-- [ ] Comparación lado a lado entre dos sesiones guardadas (Antes vs. Después).
-- [ ] Detección opcional de pelota para medir consistencia del lanzamiento.
