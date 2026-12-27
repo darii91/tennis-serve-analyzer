@@ -4,22 +4,25 @@ Aplicación en Python + Streamlit (lista para **ordenador y móvil** vía Stream
 
 ---
 
-## Usar en el móvil (gratis desde este repositorio de GitHub)
+## Usar en el móvil directamente desde GitHub Pages (sin cuentas extra)
 
-GitHub Pages solo sirve páginas estáticas (no ejecuta Python), así que la forma más directa y gratuita de tener esta app en tu móvil desde cualquier pista es conectarla a **Streamlit Community Cloud**:
+Abre este enlace en Safari (iPhone) o Chrome (Android):
 
-1. Entra en [share.streamlit.io](https://share.streamlit.io) e inicia sesión con tu cuenta de **GitHub**.
-2. Pulsa **"Create app"** → **"Deploy a public app from GitHub"**.
-3. Selecciona:
-   - **Repository:** `darii91/tennis-serve-analyzer`
-   - **Branch:** `main`
-   - **Main file path:** `app.py`
-4. Pulsa **Deploy**. En ~2 minutos tendrás tu enlace HTTPS permanente (`https://....streamlit.app`).
-5. **Añadir como app a tu pantalla de inicio:**
-   - **iPhone (Safari):** botón Compartir → *"Añadir a pantalla de inicio"*.
-   - **Android (Chrome):** menú `⋮` → *"Añadir a pantalla de inicio"* / *"Instalar aplicación"*.
+👉 **https://darii91.github.io/tennis-serve-analyzer/**
 
-> La app procesa los vídeos en *streaming* fotograma a fotograma (bajo consumo de memoria) y está configurada con `packages.txt` y `.streamlit/config.toml` para funcionar directamente en la nube sin errores de OpenCV ni límites de subida bajos.
+- **100% privado y sin subir vídeos a ningún servidor:** MediaPipe Pose Web procesa tu vídeo directamente en tu móvil.
+- **Añadir como app a tu pantalla de inicio (PWA):**
+  - **iPhone (Safari):** botón Compartir → *"Añadir a pantalla de inicio"*.
+  - **Android (Chrome):** menú `⋮` → *"Añadir a pantalla de inicio"* / *"Instalar aplicación"*.
+
+---
+
+## Alternativa con Python (PC o Streamlit Community Cloud)
+
+Si quieres además exportar archivos `.mp4` re-codificados en H.264 o usar el modelo `heavy` en tu ordenador:
+
+1. En local (PC): ejecuta `streamlit run app.py` (ver sección *Ejecución local* abajo).
+2. En la nube (opcional): conecta `darii91/tennis-serve-analyzer` (`main` → `app.py`) en [share.streamlit.io](https://share.streamlit.io).
 
 ---
 
